@@ -1,3 +1,4 @@
+import re
 import urllib.parse
 import requests
 from bs4 import BeautifulSoup
@@ -5,7 +6,13 @@ from base_scraper import BaseNewsScraper
 
 
 class UDNScraper(BaseNewsScraper):
-    """聯合報 (UDN 聯合新聞網) 爬蟲模組"""
+    """聯合報 (UDN 聯合新聞網) 爬蟲模組（含首段電頭剝離與防雜訊處理）"""
+
+    # 移除聯合報常見的文首記者／電頭（不影響後面的正文）
+    UDN_DATELINE_PATTERN = re.compile(
+        r"^(?:記者[^／\s]{1,12}／[^。\n]{1,15}(?:報導|即時報導|電)|"
+        r"【[^】]{1,20}／[^】]{1,15}(?:報導|電)】)\s*"
+    )
 
     def __init__(self, start_date, end_date, samples_per_day=3, seed=42):
         super().__init__("聯合報", start_date, end_date, samples_per_day, seed)
@@ -13,7 +20,6 @@ class UDNScraper(BaseNewsScraper):
 
     def fetch_search_page(self, keyword, page):
         encoded_kw = urllib.parse.quote(keyword)
-        # UDN 搜尋結果 API (回傳 JSON，按時間由新到舊排序)
         api_url = (
             f"https://udn.com/api/more?page={page}"
             f"&id=search:{encoded_kw}&channelId=2&type=searchword"
@@ -36,17 +42,18 @@ class UDNScraper(BaseNewsScraper):
         for entry in lists:
             href = entry.get("titleLink", "").strip()
             list_title = entry.get("title", "").strip()
-            # UDN 時間格式通常為 "2026-11-30 14:20" 或 "2026-11-30"
-            raw_time = entry.get("time", {}).get("date", "") if isinstance(entry.get("time"), dict) else str(entry.get("time", ""))
+            raw_time = (
+                entry.get("time", {}).get("date", "")
+                if isinstance(entry.get("time"), dict)
+                else str(entry.get("time", ""))
+            )
             pub_date = raw_time.split(" ")[0].strip() if raw_time else ""
             cate_title = entry.get("cateTitle", "未知").strip()
 
-            # 若文章日期已經早於 start_date，標記停止翻頁
             if pub_date and self._is_date_before_start(pub_date):
                 reached_older_than_start = True
                 continue
 
-            # 只保留 udn.com/news/story/ 主站新聞，排除評論、專訪、噓星聞/遊戲等無關頻道
             if (
                 "udn.com/news/story/" in href
                 and cate_title not in ["評論", "民意論壇", "社論", "聯合筆記"]
@@ -69,7 +76,7 @@ class UDNScraper(BaseNewsScraper):
 
             # 1. 抓取標題
             title_tag = soup.select_one("h1.article-content__title") or soup.find("h1")
-            title = title_tag.text.strip() if title_tag else ""
+            title = title_tag.get_text(strip=True) if title_tag else ""
 
             # 2. 抓取內文 (兼容 UDN 現行與舊版文章結構)
             content_area = (
@@ -81,17 +88,24 @@ class UDNScraper(BaseNewsScraper):
             paragraphs = []
             if content_area:
                 for p in content_area.find_all("p"):
-                    # 排除圖片說明 (figcaption) 或文末延伸閱讀/版權宣告
+                    # 排除圖片說明、引言區塊
                     if p.find_parent("figure") or p.find_parent("blockquote"):
                         continue
-                    text = p.text.strip()
+                    text = p.get_text(strip=True)
                     if (
-                        text
-                        and not text.startswith("延伸閱讀")
-                        and not text.startswith("※ 歡迎用「轉貼」")
-                        and not text.startswith("【文")
+                        not text
+                        or text.startswith("延伸閱讀")
+                        or text.startswith("※ 歡迎用「轉貼」")
+                        or text.startswith("【文")
                     ):
-                        paragraphs.append(text)
+                        continue
+
+                    # 只剝離首段電頭／記者署名，完整保留第一段正文
+                    text = self.UDN_DATELINE_PATTERN.sub("", text).strip()
+                    if not text:
+                        continue
+
+                    paragraphs.append(text)
 
             return title, "\n".join(paragraphs)
         except Exception as e:

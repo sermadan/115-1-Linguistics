@@ -1,3 +1,4 @@
+import re
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -11,9 +12,12 @@ from base_scraper import BaseNewsScraper
 
 
 class CNAScraper(BaseNewsScraper):
-    """中央社 (CNA) 分段時間檢索 + 驗證後抽樣模組"""
+    """中央社 (CNA) 分段時間檢索 + 驗證後抽樣模組（修正首段電頭剝離問題）"""
 
     EXCLUDE_KEYWORDS = ["專訪", "早安世界"]
+
+    # 只移除開頭括號內的電頭（不刪後面的正文第一段）
+    CNA_DATELINE_PATTERN = re.compile(r"^（中央社[^）]{1,45}?(?:電|報導)）\s*")
 
     def __init__(self, start_date, end_date, samples_per_day=3, seed=42, chunk_days=5, max_workers=6):
         super().__init__("中央社", start_date, end_date, samples_per_day, seed)
@@ -54,10 +58,42 @@ class CNAScraper(BaseNewsScraper):
     def _get_target_aliases(self, keyword):
         """根據搜尋關鍵字回傳目標人物在新聞內文中的所有可能稱呼"""
         if "賴" in keyword:
-            return ["賴清德", "賴總統"]
-        if "習" in keyword:
-            return ["習近平", "習主席", "習總書記"]
+            return ["賴清德", "賴總統", "主席賴清德"]
         return [keyword]
+
+    def _extract_title_and_text(self, soup):
+        """統一解析中央社標題與內文，只剝離首段電頭括號，完整保留第一段正文"""
+        title_tag = soup.select_one("div.centralContent h1") or soup.find("h1")
+        title = title_tag.get_text(strip=True) if title_tag else ""
+
+        content_div = soup.select_one("div.paragraph")
+        paragraphs = []
+        if content_div:
+            for p in content_div.find_all("p"):
+                if p.find_parent("div", class_="picBox"):
+                    continue
+                text = p.get_text(strip=True)
+                if not text:
+                    continue
+
+                # 排除文末編輯／譯者／純圖片說明段落
+                if (
+                    text.startswith("（編輯：")
+                    or text.startswith("（譯者：")
+                    or text.startswith("（中央社檔案照片）")
+                ):
+                    continue
+
+                # 核心修正：只移除開頭的「（中央社...電）」或「（中央社...報導）」，保留後面的第一段正文
+                if text.startswith("（中央社"):
+                    text = self.CNA_DATELINE_PATTERN.sub("", text).strip()
+                    # 若整段只有電頭沒有正文（如純圖說），才跳過
+                    if not text:
+                        continue
+
+                paragraphs.append(text)
+
+        return title, "\n".join(paragraphs)
 
     def _fetch_and_validate_article(self, session, real_url, keyword):
         """下載並解析內文，確認非專訪/早安世界、內文非空且包含目標人物"""
@@ -72,34 +108,11 @@ class CNAScraper(BaseNewsScraper):
             res.encoding = "utf-8"
             soup = BeautifulSoup(res.text, "html.parser")
 
-            title_tag = soup.select_one("div.centralContent h1") or soup.find("h1")
-            title = title_tag.text.strip() if title_tag else ""
-
+            title, full_text = self._extract_title_and_text(soup)
             if not title or any(ex in title for ex in self.EXCLUDE_KEYWORDS):
                 return False
 
-            content_div = soup.select_one("div.paragraph")
-            paragraphs = []
-            if content_div:
-                for p in content_div.find_all("p"):
-                    if p.find_parent("div", class_="picBox"):
-                        continue
-                    text = p.text.strip()
-                    if (
-                        text
-                        and not text.startswith("（中央社")
-                        and not text.startswith("（編輯：")
-                        and not text.startswith("（譯者：")
-                    ):
-                        if "電）" in text[:25]:
-                            text = text.split("電）", 1)[1].strip()
-                        if text:
-                            paragraphs.append(text)
-
-            full_text = "\n".join(paragraphs)
             aliases = self._get_target_aliases(keyword)
-
-            # 只要內文或標題包含目標人物任一稱呼（例如 賴清德 或 賴總統）即視為有效文章
             if full_text and any(alias in full_text or alias in title for alias in aliases):
                 self._article_cache[real_url] = (title, full_text)
                 return True
@@ -217,10 +230,6 @@ class CNAScraper(BaseNewsScraper):
             res = requests.get(url, headers=self.headers, timeout=15)
             res.encoding = "utf-8"
             soup = BeautifulSoup(res.text, "html.parser")
-            title_tag = soup.select_one("div.centralContent h1") or soup.find("h1")
-            title = title_tag.text.strip() if title_tag else ""
-            content_div = soup.select_one("div.paragraph")
-            paragraphs = [p.text.strip() for p in content_div.find_all("p")] if content_div else []
-            return title, "\n".join(paragraphs)
+            return self._extract_title_and_text(soup)
         except Exception:
             return "", ""

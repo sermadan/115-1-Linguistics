@@ -1,3 +1,4 @@
+import re
 import urllib.parse
 import requests
 from bs4 import BeautifulSoup
@@ -5,7 +6,10 @@ from base_scraper import BaseNewsScraper
 
 
 class LTNScraper(BaseNewsScraper):
-    """自由時報爬蟲模組"""
+    """自由時報爬蟲模組（修正首段記者電頭被整段刪掉的問題）"""
+
+    # 只移除開頭括號內的電頭（不刪後面的第一段正文）
+    LTN_DATELINE_PATTERN = re.compile(r"^〔[^〕]{1,45}〕\s*")
 
     def __init__(self, start_date, end_date, samples_per_day=3, seed=42):
         super().__init__("自由時報", start_date, end_date, samples_per_day, seed)
@@ -71,12 +75,19 @@ class LTNScraper(BaseNewsScraper):
                     if not p.get("class") and not p.find_parent("div", class_="appE1121"):
                         text = p.text.strip()
                         if (
-                            text
-                            and not text.startswith("〔記者")
-                            and not text.startswith("不用抽")
-                            and not text.startswith("相關新聞")
+                            not text
+                            or text.startswith("不用抽")
+                            or text.startswith("相關新聞")
                         ):
-                            paragraphs.append(text)
+                            continue
+
+                        # 核心修正：只剝離〔記者...／...報導〕電頭，保留後面的第一段正文
+                        if text.startswith("〔"):
+                            text = self.LTN_DATELINE_PATTERN.sub("", text).strip()
+                            if not text:
+                                continue
+
+                        paragraphs.append(text)
 
             return title, "\n".join(paragraphs)
         except Exception as e:

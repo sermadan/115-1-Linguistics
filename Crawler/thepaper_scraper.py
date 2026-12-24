@@ -10,14 +10,14 @@ from googlenewsdecoder import gnewsdecoder
 from cn_scraper import BaseNewsScraper
 
 
-class SCMPScraper(BaseNewsScraper):
-    """南華早報 (SCMP 中文版面) 習近平專項檢索爬蟲（標題錨定版）"""
+class ThePaperScraper(BaseNewsScraper):
+    """澎湃新聞 (thepaper.cn) 習近平專項檢索爬蟲"""
 
-    EXCLUDE_KEYWORDS = ["專訪", "圖集", "直播"]
+    EXCLUDE_KEYWORDS = ["图集", "视频", "直播", "专题", "快讯", "海报"]
 
     def __init__(self, start_date, end_date, samples_per_day=10, seed=42, chunk_days=5, max_workers=6):
-        super().__init__("南華早報", start_date, end_date, samples_per_day, seed)
-        self.headers["Referer"] = "https://www.scmp.com/"
+        super().__init__("澎湃新聞", start_date, end_date, samples_per_day, seed)
+        self.headers["Referer"] = "https://www.thepaper.cn/"
         self.chunk_days = chunk_days
         self.max_workers = max_workers
         self._article_cache = {}
@@ -35,9 +35,17 @@ class SCMPScraper(BaseNewsScraper):
             curr = chunk_end + timedelta(days=1)
         return chunks
 
+    def _is_valid_thepaper_url(self, url):
+        if not url or "thepaper.cn/" not in url:
+            return False
+        # 只保留正式新聞內頁 (newsDetail_forward_...)，排除影音與專題
+        if any(sub in url for sub in ("/video/", "/topic/", "/live/", "/list_")):
+            return False
+        return "newsDetail" in url or bool(re.search(r"thepaper\.cn/\w+", url))
+
     def _decode_single_url(self, item_dict):
         gnews_url = item_dict["gnews_url"]
-        if "scmp.com/" in gnews_url and "news.google.com" not in gnews_url:
+        if self._is_valid_thepaper_url(gnews_url) and "news.google.com" not in gnews_url:
             item_dict["real_url"] = gnews_url
             return item_dict
         try:
@@ -50,27 +58,43 @@ class SCMPScraper(BaseNewsScraper):
         item_dict["real_url"] = ""
         return item_dict
 
-    def _is_chinese_text(self, text):
-        if not text:
-            return False
-        zh_chars = len(re.findall(r"[\u4e00-\u9fff]", text))
-        return (zh_chars / len(text)) > 0.35
-
     def _extract_title_and_text(self, soup):
+        # 1. 標題
         title = ""
-        h1_tag = soup.find("h1")
-        if h1_tag and h1_tag.get_text(strip=True):
-            title = h1_tag.get_text(strip=True)
-        elif soup.title:
-            raw_t = soup.title.get_text(strip=True)
-            title = raw_t.split("|")[0].strip()
+        for sel in ["h1.index_title__B8LxI", "h1.news_title", "h1"]:
+            tag = soup.select_one(sel)
+            if tag and tag.get_text(strip=True):
+                title = tag.get_text(strip=True)
+                break
 
-        article_body = soup.find("article") or soup
+        if not title and soup.title:
+            raw_t = soup.title.get_text(strip=True)
+            title = re.split(r"[-_－—]\s*(?:澎湃新闻|澎湃)", raw_t)[0].strip()
+
+        # 2. 內文容器（涵蓋澎湃新版 React class 與舊版結構）
+        content_div = (
+            soup.select_one("div.index_cententWrap__Jv8jK")
+            or soup.select_one("div.news_txt")
+            or soup.select_one("div[class*='cententWrap']")
+            or soup.select_one("div[class*='article']")
+            or soup.select_one("article")
+        )
+
         paragraphs = []
-        for p in article_body.find_all("p"):
-            text = p.get_text(strip=True)
-            if len(text) >= 15 and self._is_chinese_text(text):
-                paragraphs.append(text)
+        if content_div:
+            for bad in content_div.select(".editor, .author, .pic, .footer, .share, script, style"):
+                bad.decompose()
+
+            for p in content_div.find_all("p"):
+                text = p.get_text(strip=True)
+                if (
+                    text
+                    and not text.startswith("责任编辑：")
+                    and not text.startswith("澎湃新闻记者")
+                    and not text.startswith("来源：")
+                    and not text.startswith("原标题：")
+                ):
+                    paragraphs.append(text)
 
         return title, "\n".join(paragraphs)
 
@@ -90,24 +114,14 @@ class SCMPScraper(BaseNewsScraper):
             if not title or any(ex in title for ex in self.EXCLUDE_KEYWORDS):
                 return False
 
-            # 核心門檻 1：標題必須錨定習近平
-            if not self.is_valid_leader_headline(title):
-                return False
-
-            # 核心門檻 2：中文正文且遮罩書名與思想口號後仍包含實質人物提及
-            masked_text = self.mask_non_person_mentions(full_text)
-            if (
-                len(full_text) >= 60
-                and self._is_chinese_text(full_text)
-                and self.XI_MENTION_CODER.search(masked_text)
-            ):
+            if self.is_substantive_article(title, full_text):
                 self._article_cache[real_url] = (title, full_text)
                 return True
         except Exception:
             pass
         return False
 
-    def _fetch_rss_with_retry(self, rss_url, after_str, max_retries=3):
+    def _fetch_rss_with_retry(self, rss_url, max_retries=3):
         for attempt in range(1, max_retries + 1):
             try:
                 res = requests.get(rss_url, headers=self.headers, timeout=(5, 8))
@@ -128,14 +142,14 @@ class SCMPScraper(BaseNewsScraper):
         clean_kw = keyword.strip('"')
         exact_kw = f'"{clean_kw}"'
 
-        print(f"[南華早報 步驟 1/3] 分段檢索標題含 {exact_kw} 的報導，共 {len(chunks)} 個時間區間...", flush=True)
+        print(f"[澎湃新聞 步驟 1/3] 分段檢索 {exact_kw}，共 {len(chunks)} 個時間區間...", flush=True)
 
         for idx, (after_str, before_str) in enumerate(chunks, 1):
-            query = f'site:scmp.com intitle:{exact_kw} after:{after_str} before:{before_str}'
+            query = f'site:thepaper.cn {exact_kw} after:{after_str} before:{before_str}'
             encoded_q = urllib.parse.quote(query)
-            rss_url = f"https://news.google.com/rss/search?q={encoded_q}&hl=zh-TW&gl=HK&ceid=HK:zh-Hant"
+            rss_url = f"https://news.google.com/rss/search?q={encoded_q}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"
 
-            xml_text = self._fetch_rss_with_retry(rss_url, after_str)
+            xml_text = self._fetch_rss_with_retry(rss_url)
             if not xml_text:
                 continue
 
@@ -148,12 +162,7 @@ class SCMPScraper(BaseNewsScraper):
                     continue
 
                 raw_title = title_el.get_text(strip=True)
-                clean_rss_title = raw_title.split("|")[0].split(" - ")[0].strip()
-                if not self._is_chinese_text(clean_rss_title):
-                    continue
-                if any(ex in clean_rss_title for ex in self.EXCLUDE_KEYWORDS):
-                    continue
-                if not self.is_valid_leader_headline(clean_rss_title):
+                if any(ex in raw_title for ex in self.EXCLUDE_KEYWORDS):
                     continue
 
                 try:
@@ -175,7 +184,7 @@ class SCMPScraper(BaseNewsScraper):
         if not raw_candidates:
             return [], True
 
-        print(f"[南華早報 步驟 2/3] 啟動 {self.max_workers} 執行緒並發還原 {len(raw_candidates)} 筆真實網址...", flush=True)
+        print(f"[澎湃新聞 步驟 2/3] 啟動 {self.max_workers} 執行緒並發還原 {len(raw_candidates)} 筆真實網址...", flush=True)
         decoded_list = []
         seen_urls = set()
 
@@ -184,13 +193,13 @@ class SCMPScraper(BaseNewsScraper):
             for i, future in enumerate(as_completed(futures), 1):
                 res_item = future.result()
                 r_url = res_item.get("real_url", "")
-                if r_url and ("scmp.com/" in r_url) and (r_url not in seen_urls):
+                if self._is_valid_thepaper_url(r_url) and (r_url not in seen_urls):
                     seen_urls.add(r_url)
                     decoded_list.append(res_item)
                 if i % 30 == 0 or i == len(raw_candidates):
                     print(f"   -> 解碼進度：{i}/{len(raw_candidates)} (有效不重複網址：{len(decoded_list)} 筆)", flush=True)
 
-        print(f"[南華早報 步驟 3/3] 並發驗證內文與標題錨定，共 {len(decoded_list)} 篇...", flush=True)
+        print(f"[澎湃新聞 步驟 3/3] 並發驗證內文與實質提及門檻，共 {len(decoded_list)} 篇...", flush=True)
         valid_items = []
 
         def _validate_worker(item):
@@ -198,7 +207,7 @@ class SCMPScraper(BaseNewsScraper):
             if self._fetch_and_validate_article(r_url):
                 return {
                     "url": r_url,
-                    "channel": "南華早報中文",
+                    "channel": "澎湃新聞",
                     "list_date": item["list_date"],
                     "search_kw": clean_kw
                 }
@@ -213,7 +222,7 @@ class SCMPScraper(BaseNewsScraper):
                 if i % 5 == 0 or i == len(decoded_list):
                     print(f"   -> 驗證進度：{i}/{len(decoded_list)} (確認有效可抽樣文章：{len(valid_items)} 篇)", flush=True)
 
-        print(f"[南華早報] 關鍵字 {exact_kw} 有效候選池建立完畢，共 {len(valid_items)} 篇！", flush=True)
+        print(f"[澎湃新聞] 關鍵字 {exact_kw} 有效候選池建立完畢，共 {len(valid_items)} 篇！", flush=True)
         return valid_items, True
 
     def parse_article(self, url):

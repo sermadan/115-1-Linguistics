@@ -12,6 +12,10 @@ class BaseNewsScraper(ABC):
     3. 統計首稱（第 1 個）、全篇（第 1~n 個）、後續（第 2~n 個）的稱謂結構
     """
 
+    '''
+    SCMP其實是NANDU
+    '''
+
     BOOK_TITLE_PATTERN = re.compile(r"《[^》\n]{1,60}》")
 
     QUOTED_CONCEPT_PATTERN = re.compile(
@@ -86,8 +90,18 @@ class BaseNewsScraper(ABC):
         if not cls.is_substantive_article(title, full_text):
             return None
 
-        masked_text = cls.mask_non_person_mentions(full_text)
+        # 修正：若內文第一行與標題相同（或高度重複），先剝離第一行，避免標題誤佔「第1個_排列方式」
+        lines = [line.strip() for line in full_text.splitlines() if line.strip()]
+        if lines and title:
+            clean_title = title.split("-")[0].strip()  # 去除南方+等網站標題後綴
+            if lines[0] == title or lines[0] == clean_title or (len(lines[0]) >= 6 and lines[0] in title):
+                lines = lines[1:]
+        body_text = "\n".join(lines)
+
+        masked_text = cls.mask_non_person_mentions(body_text)
         matches = list(cls.XI_MENTION_CODER.finditer(masked_text))
+        if not matches:
+            return None
 
         seq_labels = []
         for m in matches:

@@ -15,10 +15,10 @@ if __name__ == "__main__":
     # 🎛️ 單獨測試開關：想測哪家就把哪家設為 True，其他設 False
     # ==========================================
     RUN_SWITCH = {
-        "cna": False,    # 只想單獨測中央社，就把這裡設 True，其他設 False
-        "udn": False,
+        "cna": False,  
+        "udn": True,
         "ltn": False,
-        "bbc": True
+        "bbc": False
     }
 
     # 對應各家爬蟲類別

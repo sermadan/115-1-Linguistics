@@ -7,8 +7,11 @@ MEDIA_COLORS = {
     "自由時報": "#2ca02c",   # 綠色
     "聯合報": "#1f77b4",     # 藍色
     "中央社": "#ff7f0e",     # 橘色
+    "BBC中文": "#17becf",    # 青藍色（僅顯示於直方條圖）
     "人民網": "#d62728",     # 紅色
-    "新華網": "#9467bd"      # 紫色
+    "人民日報": "#d62728",   # 紅色
+    "新華網": "#9467bd",     # 紫色
+    "新華社": "#9467bd",     # 紫色
 }
 
 
@@ -83,6 +86,9 @@ def generate_multi_media_comparison(csv_files, target_name="賴清德", auto_ope
     weekly_trace_indices = []
     static_bar_indices = []
 
+    # 不畫折線圖的媒體名單（僅顯示在下方直方條圖）
+    BAR_ONLY_MEDIA = {"BBC中文"}
+
     # --- Row 1：三欄時間趨勢折線圖（Col 1: 第1個 / Col 2: 第1~n個 / Col 3: 第2~n個）---
     trend_cols = [
         ("第1個_職稱比例(%)", "首稱"),
@@ -91,6 +97,9 @@ def generate_multi_media_comparison(csv_files, target_name="賴清德", auto_ope
     ]
 
     for m_name in media_names:
+        if m_name in BAR_ONLY_MEDIA:
+            continue
+
         df_m = media_dfs[m_name]
         color = MEDIA_COLORS.get(m_name, None)
         df_daily = aggregate_by_freq(df_m, "D")
@@ -164,9 +173,10 @@ def generate_multi_media_comparison(csv_files, target_name="賴清德", auto_ope
             fig.add_trace(go.Bar(
                 x=categories,
                 y=ratios,
-                name=m_name,
+                name=f"{m_name} (長條)" if m_name in BAR_ONLY_MEDIA else m_name,
                 legendgroup=m_name,
-                showlegend=False,
+                # BBC 沒有折線圖圖例，因此在第 1 個長條圖顯示圖例
+                showlegend=(m_name in BAR_ONLY_MEDIA and col_idx == 1),
                 marker_color=color,
                 text=[f"{r}%" for r in ratios],
                 textposition="auto",
@@ -241,7 +251,8 @@ if __name__ == "__main__":
     media_csv_list = [
         "自由時報_賴清德_每日隨機抽10篇.csv",
         "聯合報_賴清德_每日隨機抽10篇.csv",
-        "中央社_賴清德_每日隨機抽10篇.csv"
+        "中央社_賴清德_每日隨機抽10篇.csv",
+        "BBC中文_賴清德_每日隨機抽10篇.csv",
     ]
 
     generate_multi_media_comparison(media_csv_list, target_name="賴清德", auto_open=True)

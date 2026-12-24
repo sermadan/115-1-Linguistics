@@ -59,7 +59,7 @@ class BaseNewsScraper(ABC):
     def analyze_titles_detailed(self, text, target_group="賴清德"):
         """計算第 1 個、第 2~n 個、第 1~n 個三種編碼數據"""
         if target_group == "賴清德":
-            pattern = re.compile(r'(總統賴清德)|(賴清德總統|賴總統)|(賴清德)')
+            pattern = re.compile(r'(總統賴清德|主席賴清德)|(賴清德總統|賴總統)|(賴清德)')
         elif target_group == "習近平":
             titles = r'(?:中共中央總書記|總書記|國家主席|主席)'
             pattern = re.compile(rf'({titles}習近平)|(習近平{titles}|習{titles})|(習近平)')
@@ -140,7 +140,6 @@ class BaseNewsScraper(ABC):
                     pub_date = item["list_date"]
                     if url not in seen_urls and self._is_date_in_range(pub_date):
                         seen_urls.add(url)
-                        # 統一日期格式為 YYYY/MM/DD
                         norm_date = pub_date.replace("-", "/")
                         item["list_date"] = norm_date
                         daily_url_pool[norm_date].append(item)

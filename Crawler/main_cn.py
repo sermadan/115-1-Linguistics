@@ -1,39 +1,45 @@
 import pandas as pd
 from xinhua_scraper import XinhuaScraper
 from people_scraper import PeopleDailyScraper
-from scmp_scraper import SCMPScraper
+from nandu_scraper import NanduScraper
+from bbc_scraper import BBCScraper
 
 if __name__ == "__main__":
     START_DATE = "20260501"
     END_DATE = "20261130"
-    TARGET_GROUP = "習近平"   # 可改為 "習近平" 或 "賴清德"
+    TARGET_GROUP = "習近平"
     SAMPLES_PER_DAY = 10
 
     # ==========================================
     # 🎛️ 單獨測試開關：想測哪家就把哪家設為 True，其他設 False
     # ==========================================
     RUN_SWITCH = {
-        "xinhua": True,   # 新華社（新華網）
-        "people": True,   # 人民日報（人民網）
-        "scmp": True      # 南華早報（中文報導）
+        "xinhua": False,    # 新華社（新華網）
+        "people": False,    # 人民日報（人民網）
+        "nandu": False,     # 南方都市報（含南方報業體系）
+        "bbc": True         # BBC 中文網
     }
 
-    # 對應各家爬蟲類別與其語系關鍵字（簡體官媒用簡體檢索，港媒繁體版用繁體檢索）
     SCRAPER_CONFIG = {
         "xinhua": {
             "name": "新華社",
             "cls": XinhuaScraper,
-            "keywords": ["习近平"] if TARGET_GROUP == "習近平" else ["赖清德"]
+            "keywords": ["习近平"]
         },
         "people": {
             "name": "人民日報",
             "cls": PeopleDailyScraper,
-            "keywords": ["习近平"] if TARGET_GROUP == "習近平" else ["赖清德"]
+            "keywords": ["习近平"]
         },
-        "scmp": {
-            "name": "南華早報",
-            "cls": SCMPScraper,
-            "keywords": ["習近平", "習主席"] if TARGET_GROUP == "習近平" else ["賴清德", "賴總統"]
+        "nandu": {
+            "name": "南方都市報",
+            "cls": NanduScraper,
+            "keywords": ["习近平"]
+        },
+        "bbc": {
+            "name": "BBC中文網",
+            "cls": BBCScraper,
+            "keywords": ["習近平"]
         }
     }
 
